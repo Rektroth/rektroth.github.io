@@ -372,72 +372,58 @@
 
 			async function getMod(slug) {
 				const response = await callProjectApi(slug);
-				const version = await getLatestVersion(response.game_versions)
-				const download = await getLatestVersionUrl(slug, version);
+				const version = await getLatestVersion(slug);
 
 				return {
 					slug: response.slug,
 					title: response.title,
 					description: response.description,
 					icon: response.icon_url,
-					version,
-					download
+					version: version.gameVersion,
+					download: version.download
 				};
 			}
 
-			async function getLatestVersion(versions) {
-				if (versions.some(version => version === latestMcRelease)) {
-					return latestMcRelease;
-				}
+			async function getLatestVersion(slug) {
+				const versions = await callVersionsApi(slug);
 
-				let highestMajor = 0;
-				let highestMinor = 0;
-				let highestPatch = 0;
-
-				const releases = versions.filter(version => SEMANTIC_REGEX.test(version));
-
-				for (let j = 0; j < releases.length; j++) {
-					const version = releases[j];
-					const parts = version.split('.');
-					const major = Number(parts[0]);
-					const minor = Number(parts[1]);
-					const patch = parts[2] ? Number(parts[2]) : 0;
-
-					if (major > highestMajor) {
-						highestMajor = major;
-						highestMinor = 0;
-						highestPatch = 0;
-					}
-
-					if (minor > highestMinor) {
-						highestMinor = minor;
-						highestPatch = 0;
-					}
-
-					if (patch > highestPatch) {
-						highestPatch = patch;
+				for (let i = 0; i < versions.length; i++) {
+					const version = versions[i];
+					if (version.game_versions.includes(latestMcRelease)) {
+						return {
+							gameVersion: sortGameVersions(version.game_versions)[0],
+							download: version.files[0].url
+						};
 					}
 				}
 
-				let highestVersion = highestMajor + '.' + highestMinor;
+				const gameVersions = versions.map(version => version.game_versions).flat();
+				const uniqueGameVersions = [...new Set(gameVersions)];
+				const gameReleases = uniqueGameVersions.filter(version => SEMANTIC_REGEX.test(version));
+				const highestGameVersion = sortGameVersions(gameReleases)[0];
 
-				if (highestPatch > 0) {
-					highestVersion += '.' + highestPatch;
+				const latestModVersions = versions.filter(version => version.game_versions.includes(highestGameVersion));
+
+				const latestModReleases = latestModVersions.filter(version => version.version_type === VersionType.RELEASE);
+				if (latestModReleases.length > 0) {
+					return {
+						gameVersion: sortGameVersions(latestModReleases[0].game_versions)[0],
+						download: latestModReleases[0].files[0].url
+					}
 				}
 
-				return highestVersion;
-			}
+				const latestModBetas = latestModVersions.filter(version => version.version_type === VersionType.BETA);
+				if (latestModBetas.length > 0) {
+					return {
+						gameVersion: sortGameVersions(latestModBetas[0].game_versions)[0],
+						download: latestModBetas[0].files[0].url
+					}
+				}
 
-			async function getLatestVersionUrl(slug, version) {
-				const versions = await callLatestVersionApi(slug, version);
-
-				const releases = versions.filter(version => version.version_type === VersionType.RELEASE);
-				if (releases.length > 0) return releases[0].files[0].url;
-
-				const betas = versions.filter(version => version.version_type === VersionType.BETA);
-				if (betas.length > 0) return betas[0].files[0].url;
-
-				return versions[0].files[0].url;
+				return {
+					gameVersion: sortGameVersions(latestModVersions[0].game_versions)[0],
+					download: latestModVersions[0].files[0].url
+				}
 			}
 
 			async function getLatestMinecraftRelease() {
@@ -455,12 +441,31 @@
 				return await callApi(`https://api.modrinth.com/v2/project/${slug}`);
 			}
 
-			async function callLatestVersionApi(modSlug, mcVersion) {
-				return await callApi(`https://api.modrinth.com/v2/project/${modSlug}/version?loaders=\[%22fabric%22\]&game_versions=\[%22${mcVersion}%22\]&include_changelog=false`);
+			async function callVersionsApi(modSlug) {
+				return await callApi(`https://api.modrinth.com/v2/project/${modSlug}/version?loaders=\[%22fabric%22\]`);
 			}
 
 			async function callGameVersionsApi() {
 				return await callApi(`https://api.modrinth.com/v2/tag/game_version`);
+			}
+
+			function sortGameVersions(versions) {
+				let clonedVersions = structuredClone(versions);
+				clonedVersions.sort((a, b) => {
+					const partsA = a.split('.');
+					const partsB = b.split('.');
+					const majorA = Number(partsA[0]);
+					const minorA = Number(partsA[1]);
+					const patchA = partsA[2] ? Number(partsA[2]) : 0;
+					const majorB = Number(partsB[0]);
+					const minorB = Number(partsB[1]);
+					const patchB = partsB[2] ? Number(partsB[2]) : 0;
+
+					if (majorA !== majorB) return majorB - majorA;
+					if (minorA !== minorB) return minorB - minorA;
+					return patchB - patchA;
+				});
+				return clonedVersions;
 			}
 
 			function createDivHtml(mod) {
